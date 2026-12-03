@@ -5142,15 +5142,6 @@ async function createWasm() {
   		return lengthBytesUTF8(gpuinfo);
   	}
 
-  
-  function _JS_SystemInfo_GetLanguage(buffer, bufferSize)
-  	{
-  		var language = Module.SystemInfo.language;
-  		if (buffer)
-  			stringToUTF8(language, buffer, bufferSize);
-  		return lengthBytesUTF8(language);
-  	}
-
   function _JS_SystemInfo_GetMatchWebGLToCanvasSize()
   	{
   		// If matchWebGLToCanvasSize is not present, it is
@@ -5438,311 +5429,6 @@ async function createWasm() {
 
   function _JS_WebPlayer_FinishInitialization() {
   		Module.WebPlayer.PlayerIsInitialized();
-  	}
-
-  var wr = {
-  requests:{
-  },
-  responses:{
-  },
-  abortControllers:{
-  },
-  timer:{
-  },
-  nextRequestId:1,
-  };
-  function _JS_WebRequest_Abort(requestId)
-  	{
-  		var abortController = wr.abortControllers[requestId];
-          if (!abortController || abortController.signal.aborted) {
-              return;
-          }
-  
-          abortController.abort();
-  	}
-
-  
-  
-  function _JS_WebRequest_Create(url, method)
-  	{
-  		var _url = UTF8ToString(url);
-  		var _method = UTF8ToString(method);
-  		var abortController = new AbortController();
-  		var requestOptions = {
-  			url: _url,
-  			init: {
-  				method: _method,
-  				signal: abortController.signal,
-  				headers: {},
-  				enableStreamingDownload: true
-  			},
-  			tempBuffer: null,
-  			tempBufferSize: 0
-  		};
-  
-  		wr.abortControllers[wr.nextRequestId] = abortController;
-  		wr.requests[wr.nextRequestId] = requestOptions;
-  
-  		return wr.nextRequestId++;
-  	}
-
-  
-  function jsWebRequestGetResponseHeaderString(requestId) {
-  		var response = wr.responses[requestId];
-  		if (!response) {
-            return "";
-          }
-  
-  		// Use cached value of response header string if present
-  		if (response.headerString) {
-  			return response.headerString;
-  		}
-  
-  		// Create response header string from headers object
-  		var headers = "";
-          var entries = response.headers.entries();
-          for (var result = entries.next(); !result.done; result = entries.next()) {
-              headers += result.value[0] + ": " + result.value[1] + "\r\n";
-          }
-  		response.headerString = headers;
-  
-  		return headers;
-  	}
-  
-  
-  function _JS_WebRequest_GetResponseMetaData(requestId, headerBuffer, headerSize, responseUrlBuffer, responseUrlSize)
-  	{
-  		var response = wr.responses[requestId];
-  		if (!response) {
-  		  stringToUTF8("", headerBuffer, headerSize);
-  		  stringToUTF8("", responseUrlBuffer, responseUrlSize);
-            return;
-          }
-  
-  		if (headerBuffer) {
-  			var headers = jsWebRequestGetResponseHeaderString(requestId);
-  			stringToUTF8(headers, headerBuffer, headerSize);
-  		}
-  
-  		if (responseUrlBuffer) {
-  			stringToUTF8(response.url, responseUrlBuffer, responseUrlSize);
-  		}
-  	}
-
-  
-  function _JS_WebRequest_GetResponseMetaDataLengths(requestId, buffer)
-  	{
-  		buffer = (buffer >> 2);
-  		var heapArray = HEAPU32;
-  
-  		var response = wr.responses[requestId];
-  		if (!response) {
-  		  heapArray[buffer] = 0;
-  		  heapArray[buffer + 1] = 0;
-            return;
-          }
-  
-  		var headers = jsWebRequestGetResponseHeaderString(requestId);
-  
-  		// Set length of header and response url to output buffer
-  		heapArray[buffer] = lengthBytesUTF8(headers);
-  		heapArray[buffer + 1] = lengthBytesUTF8(response.url);
-  	}
-
-  function _JS_WebRequest_Release(requestId)
-  	{
-          // Clear timeout
-  		if (wr.timer[requestId]) {
-  			clearTimeout(wr.timer[requestId]);
-  		}
-  
-  		// Remove all resources for request
-  		delete wr.requests[requestId];
-  		delete wr.responses[requestId];
-  		delete wr.abortControllers[requestId];
-  		delete wr.timer[requestId];
-  	}
-
-  
-  
-  
-  function _JS_WebRequest_Send(requestId, ptr, length, arg, onresponse, onprogress)
-  	{
-  		ptr = ptr;
-  		var requestOptions = wr.requests[requestId];
-          var abortController = wr.abortControllers[requestId];
-  
-  		function getTempBuffer(size) {
-  			// Allocate new temp buffer if none has been allocated
-  			if (!requestOptions.tempBuffer) {
-  				const initialSize = Math.max(size, 1024); // Use 1 kB as minimal temp buffer size to prevent too many reallocations
-  				requestOptions.tempBuffer = _malloc(initialSize);
-  				requestOptions.tempBufferSize = initialSize;
-  			}
-  
-  			// Increase size of temp buffer if necessary
-  			if (requestOptions.tempBufferSize < size) {
-  				_free(requestOptions.tempBuffer);
-  				requestOptions.tempBuffer =  _malloc(size);
-  				requestOptions.tempBufferSize = size;
-  			}
-  
-  			return requestOptions.tempBuffer;
-  		}
-  
-          function ClearTimeout() {
-  			if (wr.timer[requestId]) {
-  				clearTimeout(wr.timer[requestId]);
-                  delete wr.timer[requestId];
-  			}
-          }
-  
-  		function HandleSuccess(response, body) {
-              ClearTimeout();
-  
-  			if (!onresponse) {
-  				return;
-  			}
-  
-  			var kWebRequestOK = 0;
-  			// 200 is successful http request, 0 is returned by non-http requests (file:).
-  			if (requestOptions.init.enableStreamingDownload) {
-  				// Body was streamed only send final body length
-  				getWasmTableEntry(onresponse)(arg, response.status, 0, body.length, 0, kWebRequestOK);
-  			} else if (body.length != 0) {
-  				// Send whole body at once
-  				var buffer = _malloc(body.length);
-  				HEAPU8.set(body, buffer);
-  				getWasmTableEntry(onresponse)(arg, response.status, buffer, body.length, 0, kWebRequestOK);
-  				_free(buffer);
-  			} else {
-  				getWasmTableEntry(onresponse)(arg, response.status, 0, 0, 0, kWebRequestOK);
-  			}
-  
-  			// Cleanup temp buffer
-  			if (requestOptions.tempBuffer) {
-  				_free(requestOptions.tempBuffer);
-  			}
-  		}
-  
-  		function HandleError(err, code) {
-  			ClearTimeout();
-  
-              if (!onresponse) {
-  				return;
-  			}
-  
-  			var len = lengthBytesUTF8(err) + 1;
-  			var buffer = _malloc(len);
-  			stringToUTF8(err, buffer, len);
-  			getWasmTableEntry(onresponse)(arg, 500, 0, 0, buffer, code);
-              _free(buffer);
-  
-  			// Clean up temp buffer
-  			if (requestOptions.tempBuffer) {
-  				_free(requestOptions.tempBuffer);
-  			}
-  		}
-  
-  		function HandleProgress(e) {
-  			if (!onprogress) {
-  				return;
-  			}
-  
-  			var response = e.response;
-  			wr.responses[requestId] = response;
-  
-  			if (e.chunk) {
-  				// Response body streaming is enabled copy data to new buffer
-  				var buffer = getTempBuffer(e.chunk.length);
-  				HEAPU8.set(e.chunk, buffer);
-  				getWasmTableEntry(onprogress)(arg, response.status, e.loaded, e.total, buffer, e.chunk.length);
-  			} else {
-  				// no response body streaming
-  				getWasmTableEntry(onprogress)(arg, response.status, e.loaded, e.total, 0, 0);
-  			}
-  		}
-  
-  		try {
-  			if (length > 0) {
-  				var postData = HEAPU8.subarray(ptr, ptr+length);
-  				requestOptions.init.body = new Blob([postData]);
-  			}
-  
-  			// Add timeout handler if timeout is set
-  			if (requestOptions.timeout) {
-  				wr.timer[requestId] = setTimeout(function () {
-  					requestOptions.isTimedOut = true;
-  					abortController.abort();
-  				}, requestOptions.timeout);
-  			}
-  
-  			var fetchImpl = Module.fetchWithProgress;
-  			requestOptions.init.onProgress = HandleProgress;
-  			if (Module.companyName && Module.productName && Module.cachedFetch) {
-  				fetchImpl = Module.cachedFetch;
-  				requestOptions.init.companyName = Module.companyName;
-  				requestOptions.init.productName = Module.productName;
-  				requestOptions.init.productVersion = Module.productVersion;
-  				requestOptions.init.control = Module.cacheControl(requestOptions.url);
-  			}
-  
-  			fetchImpl(requestOptions.url, requestOptions.init).then(function (response) {
-  				wr.responses[requestId] = response;
-  
-                  HandleSuccess(response, response.parsedBody);
-  			}).catch(function (error) {
-  				var kWebErrorUnknown = 2;
-                  var kWebErrorAborted = 17;
-                  var kWebErrorTimeout = 14;
-  
-                  if (requestOptions.isTimedOut) {
-  					HandleError("Connection timed out.", kWebErrorTimeout);
-                  } else if (abortController.signal.aborted) {
-                      HandleError("Aborted.", kWebErrorAborted);
-                  } else {
-                      HandleError(error.message, kWebErrorUnknown);
-                  }
-  			});
-  		} catch(error) {
-  			var kWebErrorUnknown = 2;
-              HandleError(error.message, kWebErrorUnknown);
-  		}
-  	}
-
-  function _JS_WebRequest_SetRedirectLimit(request, redirectLimit)
-  	{
-  		var requestOptions = wr.requests[request];
-  		if (!requestOptions) {
-              return;
-  		}
-  
-  		// Disable redirects if redirectLimit == 0 otherwise use browser defined redirect limit
-  		requestOptions.init.redirect = redirectLimit === 0 ? "error" : "follow";
-  	}
-
-  
-  
-  function _JS_WebRequest_SetRequestHeader(requestId, header, value)
-  	{
-  		var requestOptions = wr.requests[requestId];
-  		if (!requestOptions) {
-              return;
-  		}
-  
-  		var _header = UTF8ToString(header);
-  		var _value = UTF8ToString(value);
-  		requestOptions.init.headers[_header] = _value;
-  	}
-
-  function _JS_WebRequest_SetTimeout(requestId, timeout)
-  	{
-          var requestOptions = wr.requests[requestId];
-  		if (!requestOptions) {
-              return;
-  		}
-  
-          requestOptions.timeout = timeout;
   	}
 
   var ___assert_fail = (condition, filename, line, func) =>
@@ -10529,24 +10215,6 @@ async function createWasm() {
       return inetPton4(DNS.lookup_name(nameString));
     };
 
-  function __gmtime_js(time, tmPtr) {
-    time = bigintToI53Checked(time);
-  
-  
-      var date = new Date(time * 1000);
-      HEAP32[((tmPtr)>>2)] = date.getUTCSeconds();
-      HEAP32[(((tmPtr)+(4))>>2)] = date.getUTCMinutes();
-      HEAP32[(((tmPtr)+(8))>>2)] = date.getUTCHours();
-      HEAP32[(((tmPtr)+(12))>>2)] = date.getUTCDate();
-      HEAP32[(((tmPtr)+(16))>>2)] = date.getUTCMonth();
-      HEAP32[(((tmPtr)+(20))>>2)] = date.getUTCFullYear()-1900;
-      HEAP32[(((tmPtr)+(24))>>2)] = date.getUTCDay();
-      var start = Date.UTC(date.getUTCFullYear(), 0, 1, 0, 0, 0, 0);
-      var yday = ((date.getTime() - start) / (1000 * 60 * 60 * 24))|0;
-      HEAP32[(((tmPtr)+(28))>>2)] = yday;
-    ;
-  }
-
   var isLeapYear = (year) => year%4 === 0 && (year%100 !== 0 || year%400 === 0);
   
   var MONTH_DAYS_LEAP_CUMULATIVE = [0,31,60,91,121,152,182,213,244,274,305,335];
@@ -10747,8 +10415,6 @@ async function createWasm() {
       MainLoop.pause();
       MainLoop.func = null;
     };
-
-  var _emscripten_clear_timeout = clearTimeout;
 
   var _emscripten_console_error = (str) => {
       assert(typeof str == 'number');
@@ -12122,10 +11788,6 @@ async function createWasm() {
       if (!target) return -4;
       return registerPointerlockChangeEventCallback(target, userData, useCapture, callbackfunc, 20, "pointerlockchange", targetThread);
     };
-
-  
-  var _emscripten_set_timeout = (cb, msecs, userData) =>
-      safeSetTimeout(() => getWasmTableEntry(cb)(userData), msecs);
 
   
   
@@ -17269,6 +16931,7 @@ if (Module['wasmBinary']) wasmBinary = Module['wasmBinary'];
   'jsVideoCreateTexture2D',
   'jsIsWebkit',
   'cameraAccess',
+  'jsWebRequestGetResponseHeaderString',
 ];
 missingLibrarySymbols.forEach(missingLibrarySymbol)
 
@@ -17735,7 +17398,6 @@ missingLibrarySymbols.forEach(missingLibrarySymbol)
   'jsMemdMeasureState',
   'jsMemdRequestMemoryMeasurement',
   'wr',
-  'jsWebRequestGetResponseHeaderString',
   'DOTNETENTROPY',
   'MONOGETLOCALEINFO',
   'IDBFS',
@@ -18062,8 +17724,6 @@ var wasmImports = {
   /** @export */
   JS_SystemInfo_GetGPUInfo: _JS_SystemInfo_GetGPUInfo,
   /** @export */
-  JS_SystemInfo_GetLanguage: _JS_SystemInfo_GetLanguage,
-  /** @export */
   JS_SystemInfo_GetMatchWebGLToCanvasSize: _JS_SystemInfo_GetMatchWebGLToCanvasSize,
   /** @export */
   JS_SystemInfo_GetMaxTouchPoints: _JS_SystemInfo_GetMaxTouchPoints,
@@ -18111,24 +17771,6 @@ var wasmImports = {
   JS_WebGPU_Setup: _JS_WebGPU_Setup,
   /** @export */
   JS_WebPlayer_FinishInitialization: _JS_WebPlayer_FinishInitialization,
-  /** @export */
-  JS_WebRequest_Abort: _JS_WebRequest_Abort,
-  /** @export */
-  JS_WebRequest_Create: _JS_WebRequest_Create,
-  /** @export */
-  JS_WebRequest_GetResponseMetaData: _JS_WebRequest_GetResponseMetaData,
-  /** @export */
-  JS_WebRequest_GetResponseMetaDataLengths: _JS_WebRequest_GetResponseMetaDataLengths,
-  /** @export */
-  JS_WebRequest_Release: _JS_WebRequest_Release,
-  /** @export */
-  JS_WebRequest_Send: _JS_WebRequest_Send,
-  /** @export */
-  JS_WebRequest_SetRedirectLimit: _JS_WebRequest_SetRedirectLimit,
-  /** @export */
-  JS_WebRequest_SetRequestHeader: _JS_WebRequest_SetRequestHeader,
-  /** @export */
-  JS_WebRequest_SetTimeout: _JS_WebRequest_SetTimeout,
   /** @export */
   __assert_fail: ___assert_fail,
   /** @export */
@@ -18200,8 +17842,6 @@ var wasmImports = {
   /** @export */
   _emscripten_lookup_name: __emscripten_lookup_name,
   /** @export */
-  _gmtime_js: __gmtime_js,
-  /** @export */
   _localtime_js: __localtime_js,
   /** @export */
   _mmap_js: __mmap_js,
@@ -18215,8 +17855,6 @@ var wasmImports = {
   emscripten_async_call: _emscripten_async_call,
   /** @export */
   emscripten_cancel_main_loop: _emscripten_cancel_main_loop,
-  /** @export */
-  emscripten_clear_timeout: _emscripten_clear_timeout,
   /** @export */
   emscripten_console_error: _emscripten_console_error,
   /** @export */
@@ -18283,8 +17921,6 @@ var wasmImports = {
   emscripten_set_mouseup_callback_on_thread: _emscripten_set_mouseup_callback_on_thread,
   /** @export */
   emscripten_set_pointerlockchange_callback_on_thread: _emscripten_set_pointerlockchange_callback_on_thread,
-  /** @export */
-  emscripten_set_timeout: _emscripten_set_timeout,
   /** @export */
   emscripten_set_touchcancel_callback_on_thread: _emscripten_set_touchcancel_callback_on_thread,
   /** @export */
