@@ -50,7 +50,7 @@ function createUnityInstance(canvas, config, onProgress = () => { }) {
       preserveDrawingBuffer: false,
       powerPreference: 2,
     },
-    wasmFileSize: 67805706,
+    wasmFileSize: 70000713,
     streamingAssetsUrl: "StreamingAssets",
     downloadProgress: {},
     onProgress,
@@ -921,7 +921,7 @@ Module.fetchWithProgress = function () {
     } else if (!Module.SystemInfo.hasWasm) {
       reject("Your browser does not support WebAssembly.");
     } else if (!Module.SystemInfo.hasWasm2023) {
-      reject("Your browser does not support WebAssembly 2023. Please update to Chrome ≥ 91 (May 2021), Firefox ≥ 89 (June 2021) or Safari ≥ 16.4 (March 2023). (failed " + Module.SystemInfo.missingWasm2023Feature + ")");
+      reject("Your browser does not support WebAssembly 2023. Please update to Chrome ≥ 95 (October 2021), Firefox ≥ 100 (May 2022) or Safari ≥ 16.4 (March 2023). (failed " + Module.SystemInfo.missingWasm2023Feature + ")");
     } else {
       Module.startupErrorHandler = reject;
       onProgress(0);
